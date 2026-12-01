@@ -31,13 +31,22 @@ on:
         options:
           - Release
           - Debug
+      runner:
+        description: "云端 macOS 机器（macos-15-intel 排队最快且内置 Xcode 16.4；也可选 macos-26）"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
 
     steps:

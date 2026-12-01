@@ -1,0 +1,150 @@
+name: Build TurboMeta iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      meta_app_id:
+        description: "MetaAppID（开发者模式默认填 0 即可；如已在 Meta 后台创建项目可填真实 ID）"
+        required: false
+        default: "0"
+        type: string
+      client_token:
+        description: "ClientToken（开发者模式留空即可；建议正式值改用 GitHub Secret: CLIENT_TOKEN）"
+        required: false
+        default: ""
+        type: string
+      team_id:
+        description: "Apple Team ID（使用免费账号 + Sideloadly 重签时留空即可）"
+        required: false
+        default: ""
+        type: string
+      bundle_id:
+        description: "Bundle Identifier（Sideloadly 签名时也会自动按你的账号重命名）"
+        required: false
+        default: "com.smartview.glassai.app"
+        type: string
+      configuration:
+        description: "构建配置（正常使用选 Release）"
+        required: false
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode version
+        run: |
+          if [ -d "/Applications/Xcode_16.4.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app
+          fi
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app || true
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project CameraAccess.xcodeproj \
+            -scheme TurboMeta
+
+      - name: Build unsigned iOS app
+        env:
+          INPUT_META_APP_ID: ${{ inputs.meta_app_id }}
+          INPUT_CLIENT_TOKEN: ${{ inputs.client_token }}
+          SECRET_CLIENT_TOKEN: ${{ secrets.CLIENT_TOKEN }}
+          INPUT_TEAM_ID: ${{ inputs.team_id }}
+          SECRET_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
+          BUILD_CONFIG: ${{ inputs.configuration }}
+        run: |
+          META_APP_ID="${INPUT_META_APP_ID:-0}"
+          CLIENT_TOKEN="${SECRET_CLIENT_TOKEN:-$INPUT_CLIENT_TOKEN}"
+          TEAM_ID="${SECRET_TEAM_ID:-$INPUT_TEAM_ID}"
+          BUNDLE_ID="${INPUT_BUNDLE_ID:-com.smartview.glassai.app}"
+
+          echo "Building scheme TurboMeta (${BUILD_CONFIG}) with Bundle ID: ${BUNDLE_ID}, MetaAppID: ${META_APP_ID}"
+
+          xcodebuild build \
+            -project CameraAccess.xcodeproj \
+            -scheme TurboMeta \
+            -configuration "${BUILD_CONFIG}" \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "${PWD}/build/DerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID}" \
+            DEVELOPMENT_TEAM="${TEAM_ID}" \
+            META_APP_ID="${META_APP_ID}" \
+            CLIENT_TOKEN="${CLIENT_TOKEN}"
+
+      - name: Package unsigned IPA
+        env:
+          INPUT_META_APP_ID: ${{ inputs.meta_app_id }}
+          INPUT_CLIENT_TOKEN: ${{ inputs.client_token }}
+          SECRET_CLIENT_TOKEN: ${{ secrets.CLIENT_TOKEN }}
+          INPUT_TEAM_ID: ${{ inputs.team_id }}
+          SECRET_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_CONFIG: ${{ inputs.configuration }}
+        run: |
+          set -euo pipefail
+
+          APP_PATH="${PWD}/build/DerivedData/Build/Products/${BUILD_CONFIG}-iphoneos/CameraAccess.app"
+          if [ ! -d "${APP_PATH}" ]; then
+            echo "Error: CameraAccess.app not found at ${APP_PATH}"
+            exit 1
+          fi
+
+          rm -rf "${PWD}/build/ipa"
+          mkdir -p "${PWD}/build/ipa/Payload"
+          cp -R "${APP_PATH}" "${PWD}/build/ipa/Payload/CameraAccess.app"
+
+          export PLIST="${PWD}/build/ipa/Payload/CameraAccess.app/Info.plist"
+          export META_APP_ID="${INPUT_META_APP_ID:-0}"
+          export CLIENT_TOKEN="${SECRET_CLIENT_TOKEN:-$INPUT_CLIENT_TOKEN}"
+          export TEAM_ID="${SECRET_TEAM_ID:-$INPUT_TEAM_ID}"
+
+          # 确保 Info.plist 中 MWDAT 字段准确写入，不残留原仓库开发者的 TeamID 或未展开变量
+          python3 - <<'PY'
+          import os, plistlib
+          plist_path = os.environ["PLIST"]
+          with open(plist_path, "rb") as f:
+              data = plistlib.load(f)
+          mwdat = data.setdefault("MWDAT", {})
+          mwdat["MetaAppID"] = os.environ.get("META_APP_ID", "0")
+          mwdat["ClientToken"] = os.environ.get("CLIENT_TOKEN", "")
+          mwdat["TeamID"] = os.environ.get("TEAM_ID", "")
+          with open(plist_path, "wb") as f:
+              plistlib.dump(data, f)
+          print("=== Verified Info.plist summary ===")
+          print("CFBundleDisplayName:", data.get("CFBundleDisplayName"))
+          print("CFBundleIdentifier:", data.get("CFBundleIdentifier"))
+          print("MWDAT.AppLinkURLScheme:", mwdat.get("AppLinkURLScheme"))
+          print("MWDAT.MetaAppID:", mwdat.get("MetaAppID"))
+          print("MWDAT.ClientToken:", "<set>" if mwdat.get("ClientToken") else "<empty>")
+          print("MWDAT.TeamID:", mwdat.get("TeamID") or "<empty>")
+          PY
+
+          cd "${PWD}/build/ipa"
+          zip -qr "TurboMeta-${BUILD_CONFIG}-unsigned.ipa" Payload
+          ls -lh "TurboMeta-${BUILD_CONFIG}-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboMeta-${{ inputs.configuration }}-unsigned-ipa
+          path: build/ipa/TurboMeta-${{ inputs.configuration }}-unsigned.ipa
+          retention-days: 14

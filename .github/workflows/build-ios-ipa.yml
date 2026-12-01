@@ -55,8 +55,10 @@ jobs:
 
       - name: Select Xcode version
         run: |
-          if [ -d "/Applications/Xcode_16.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
+          # HaishinKit 依赖 iOS 26 SDK 中的 VideoToolbox API，优先选择最新的 Xcode 26.x
+          LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "${LATEST_XCODE}" ] && [ -d "${LATEST_XCODE}" ]; then
+            sudo xcode-select -s "${LATEST_XCODE}"
           fi
           xcodebuild -version
           ls -d /Applications/Xcode*.app || true

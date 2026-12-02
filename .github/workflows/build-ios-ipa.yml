@@ -32,13 +32,14 @@ on:
           - Release
           - Debug
       runner:
-        description: "云端 macOS 机器（macos-15-intel 排队最快且内置 Xcode 16.4；也可选 macos-26）"
+        description: "云端 macOS 机器（DAT SDK 1.1.0 需要 Xcode 26.4+ / Swift 6.3，默认 macos-26-intel）"
         required: false
-        default: "macos-15-intel"
+        default: "macos-26-intel"
         type: choice
         options:
-          - macos-15-intel
+          - macos-26-intel
           - macos-26
+          - macos-15-intel
           - macos-15
 
 permissions:
@@ -46,7 +47,7 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 30
 
     steps:
@@ -55,8 +56,8 @@ jobs:
 
       - name: Select Xcode version
         run: |
-          # HaishinKit 依赖 iOS 26 SDK 中的 VideoToolbox API，优先选择最新的 Xcode 26.x
-          LATEST_XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          # DAT SDK 1.1.0 使用 Swift 6.3 (.swiftinterface 双冒号语法)，需要 Xcode 26.4+
+          LATEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "${LATEST_XCODE}" ] && [ -d "${LATEST_XCODE}" ]; then
             sudo xcode-select -s "${LATEST_XCODE}"
           fi

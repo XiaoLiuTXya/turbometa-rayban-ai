@@ -33,10 +33,23 @@ class StreamSessionViewModel: ObservableObject {
   @Published var streamingStatus: StreamingStatus = .stopped
   @Published var showError: Bool = false
   @Published var errorMessage: String = ""
+  @Published var lastSDKErrorDetail: String = ""
   @Published var hasActiveDevice: Bool = false
 
   var isStreaming: Bool {
     streamingStatus != .stopped
+  }
+
+  func deviceDiagnosticSummary() -> String {
+    let reg = String(describing: wearables.registrationState)
+    let devList = wearables.devices.map { id -> String in
+      if let d = wearables.deviceForIdentifier(id) {
+        return "\(d.nameOrId()) [compat: \(String(describing: d.compatibility()))]"
+      }
+      return "\(id)"
+    }
+    let devText = devList.isEmpty ? "none" : devList.joined(separator: ", ")
+    return "reg=\(reg) | devices=\(devText)"
   }
 
   // Timer properties
@@ -78,7 +91,8 @@ class StreamSessionViewModel: ObservableObject {
     deviceMonitorTask = Task { @MainActor [weak self] in
       guard let self else { return }
       for await device in self.deviceSelector.activeDeviceStream() {
-        logger.info("📱 Device changed: \(device != nil ? "connected" : "disconnected")")
+        let diag = self.deviceDiagnosticSummary()
+        logger.info("📱 Device changed: \(device != nil ? "connected" : "disconnected", privacy: .public) | \(diag, privacy: .public)")
         self.hasActiveDevice = device != nil
       }
     }
@@ -87,25 +101,31 @@ class StreamSessionViewModel: ObservableObject {
   }
 
   func handleStartStreaming() async {
-    logger.info("▶️ handleStartStreaming called")
+    let diag = deviceDiagnosticSummary()
+    logger.info("▶️ handleStartStreaming called | \(diag, privacy: .public)")
+    lastSDKErrorDetail = ""
     let permission = Permission.camera
     do {
       let status = try await wearables.checkPermissionStatus(permission)
-      logger.info("▶️ Permission status: \(String(describing: status))")
+      logger.info("▶️ Permission status: \(String(describing: status), privacy: .public)")
       if status == .granted {
         await startSession()
         return
       }
       let requestStatus = try await wearables.requestPermission(permission)
-      logger.info("▶️ Permission request result: \(String(describing: requestStatus))")
+      logger.info("▶️ Permission request result: \(String(describing: requestStatus), privacy: .public)")
       if requestStatus == .granted {
         await startSession()
         return
       }
-      showError("Camera permission denied. Please grant permission in Meta AI app.")
+      let msg = "Camera permission denied (\(String(describing: requestStatus)))"
+      lastSDKErrorDetail = msg
+      showError(msg)
     } catch {
-      logger.error("❌ Permission error: \(error.localizedDescription)")
-      showError("Permission error: \(error.localizedDescription)")
+      let msg = "Permission error: \(String(describing: error)) | \(error.localizedDescription)"
+      logger.error("❌ \(msg, privacy: .public)")
+      lastSDKErrorDetail = msg
+      showError(msg)
     }
   }
 
@@ -129,40 +149,51 @@ class StreamSessionViewModel: ObservableObject {
     default:
       resolution = .medium
     }
-    logger.info("🟢 Using video quality: \(savedQuality) -> \(String(describing: resolution))")
+    logger.info("🟢 Using video quality: \(savedQuality, privacy: .public) -> \(String(describing: resolution), privacy: .public)")
 
     do {
       // Step 1: Ensure an active DeviceSession in `.started` state
       let session: DeviceSession
       if let existing = deviceSession, existing.state != .stopped {
         session = existing
+        let states = existing.stateStream()
         if existing.state == .paused {
           existing.resume()
         } else if existing.state == .idle {
           try existing.start()
+        }
+        if existing.state != .started {
+          for await state in states {
+            logger.info("📡 DeviceSession state: \(String(describing: state), privacy: .public)")
+            if state == .started { break }
+            if state == .stopped {
+              logger.error("❌ DeviceSession stopped before reaching started | lastError=\(self.lastSDKErrorDetail, privacy: .public)")
+              clearSessionResources()
+              streamingStatus = .stopped
+              return
+            }
+          }
         }
       } else {
         clearSessionResources()
         let newSession = try wearables.createSession(deviceSelector: deviceSelector)
         deviceSession = newSession
         observeSession(newSession)
+        // Subscribe to stateStream BEFORE calling start() per DAT SDK 1.1.0 docs
+        let states = newSession.stateStream()
         streamingStatus = .waiting
         try newSession.start()
         session = newSession
-      }
-
-      if session.state != .started {
-        let states = session.stateStream()
-        for await state in states {
-          logger.info("📡 DeviceSession state: \(String(describing: state))")
-          if state == .started {
-            break
-          }
-          if state == .stopped {
-            logger.error("❌ DeviceSession stopped before reaching started")
-            clearSessionResources()
-            streamingStatus = .stopped
-            return
+        if newSession.state != .started {
+          for await state in states {
+            logger.info("📡 DeviceSession state: \(String(describing: state), privacy: .public)")
+            if state == .started { break }
+            if state == .stopped {
+              logger.error("❌ DeviceSession stopped before reaching started | lastError=\(self.lastSDKErrorDetail, privacy: .public)")
+              clearSessionResources()
+              streamingStatus = .stopped
+              return
+            }
           }
         }
       }
@@ -181,7 +212,9 @@ class StreamSessionViewModel: ObservableObject {
         frameRate: 24
       )
       guard let newCamera = try session.addCamera(config: config) else {
-        showError("Could not attach camera capability. Please try again.")
+        let msg = "addCamera returned nil"
+        lastSDKErrorDetail = msg
+        showError(msg)
         streamingStatus = .stopped
         return
       }
@@ -193,8 +226,10 @@ class StreamSessionViewModel: ObservableObject {
       newCamera.stream.start()
       logger.info("🚀 startSession END - stream.start() invoked")
     } catch {
-      logger.error("❌ startSession failed: \(error.localizedDescription)")
-      showError(error.localizedDescription)
+      let msg = "startSession catch: \(String(describing: error)) | \(error.localizedDescription)"
+      logger.error("❌ \(msg, privacy: .public)")
+      lastSDKErrorDetail = msg
+      showError(msg)
       streamingStatus = .stopped
     }
   }
@@ -205,7 +240,7 @@ class StreamSessionViewModel: ObservableObject {
     sessionStateListenerToken = session.statePublisher.listen { [weak self] state in
       Task { @MainActor [weak self] in
         guard let self, let current = self.deviceSession, ObjectIdentifier(current) == sessionID else { return }
-        logger.info("📡 Session state changed: \(String(describing: state))")
+        logger.info("📡 Session state changed: \(String(describing: state), privacy: .public)")
         if state == .stopped {
           self.clearStreamResources()
           self.clearSessionResources()
@@ -219,8 +254,9 @@ class StreamSessionViewModel: ObservableObject {
     sessionErrorListenerToken = session.errorPublisher.listen { [weak self] error in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        logger.error("❌ DeviceSession error: \(String(describing: error))")
-        let msg = error.localizedDescription
+        let msg = "DeviceSessionError: \(String(describing: error)) | \(error.localizedDescription)"
+        logger.error("❌ \(msg, privacy: .public)")
+        self.lastSDKErrorDetail = msg
         if msg != self.errorMessage {
           self.showError(msg)
         }
@@ -231,7 +267,7 @@ class StreamSessionViewModel: ObservableObject {
   private func setupStreamListeners(for stream: MWDATCamera.Stream) {
     stateListenerToken = stream.statePublisher.listen { [weak self] state in
       Task { @MainActor [weak self] in
-        logger.info("📊 Stream state changed: \(String(describing: state))")
+        logger.info("📊 Stream state changed: \(String(describing: state), privacy: .public)")
         self?.updateStatusFromState(state)
       }
     }
@@ -255,8 +291,9 @@ class StreamSessionViewModel: ObservableObject {
     errorListenerToken = stream.errorPublisher.listen { [weak self] error in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        logger.error("❌ Stream error: \(String(describing: error))")
-        let newErrorMessage = self.formatStreamingError(error)
+        let newErrorMessage = "StreamError: \(String(describing: error)) | \(self.formatStreamingError(error))"
+        logger.error("❌ \(newErrorMessage, privacy: .public)")
+        self.lastSDKErrorDetail = newErrorMessage
         if newErrorMessage != self.errorMessage {
           self.showError(newErrorMessage)
         }

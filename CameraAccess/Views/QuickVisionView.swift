@@ -78,6 +78,13 @@ struct QuickVisionView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
         }
         .preferredColorScheme(.dark)
+        .alert("SDK 视频流诊断错误", isPresented: $streamViewModel.showError) {
+            Button("确定", role: .cancel) {
+                streamViewModel.dismissError()
+            }
+        } message: {
+            Text(streamViewModel.errorMessage)
+        }
         .task {
             // 确保 streamViewModel 已设置
             quickVisionManager.setStreamViewModel(streamViewModel)

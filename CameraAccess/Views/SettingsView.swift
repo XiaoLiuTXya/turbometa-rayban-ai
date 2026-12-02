@@ -82,9 +82,34 @@ struct SettingsView: View {
                             InfoRow(title: "settings.device.stream".localized, value: "settings.device.stream.inactive".localized)
                         }
 
-                        // TODO: 从 SDK 获取更多设备信息
-                        // InfoRow(title: "电量", value: "85%")
-                        // InfoRow(title: "固件版本", value: "v20.0")
+                        // SDK 诊断信息
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("SDK 诊断 (DAT 1.1.0)")
+                                .font(AppTypography.caption)
+                                .foregroundColor(AppColors.textSecondary)
+                            Text(streamViewModel.deviceDiagnosticSummary())
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundColor(AppColors.textSecondary)
+                            if !streamViewModel.lastSDKErrorDetail.isEmpty {
+                                Text(streamViewModel.lastSDKErrorDetail)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundColor(.red)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    // 解除配对以便重新走 Meta AI 授权注册
+                    Button(role: .destructive) {
+                        Task {
+                            try? await Wearables.shared.startUnregistration()
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            Text("解除眼镜配对并重新注册")
+                        }
                     }
                 } header: {
                     Text("settings.device".localized)

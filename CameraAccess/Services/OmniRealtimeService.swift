@@ -44,7 +44,9 @@ class OmniRealtimeService: NSObject {
 
     // Configuration
     private let apiKey: String
-    private let model = "qwen3-omni-flash-realtime"
+    private var model: String {
+        return APIProviderManager.staticLiveAIModel
+    }
     // 根据用户设置的区域动态获取 WebSocket URL（北京/新加坡）
     private var baseURL: String {
         return APIProviderManager.staticLiveAIWebsocketURL
@@ -157,7 +159,8 @@ class OmniRealtimeService: NSObject {
         }
 
         var request = URLRequest(url: url)
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.setValue("Bearer \(cleanKey)", forHTTPHeaderField: "Authorization")
 
         let configuration = URLSessionConfiguration.default
         urlSession = URLSession(configuration: configuration, delegate: self, delegateQueue: OperationQueue())
@@ -360,8 +363,12 @@ class OmniRealtimeService: NSObject {
                 self?.receiveMessage() // Continue receiving
 
             case .failure(let error):
-                print("❌ [Omni] 接收消息失败: \(error.localizedDescription)")
-                self?.onError?("Receive error: \(error.localizedDescription)")
+                let status = (self?.webSocket?.response as? HTTPURLResponse)?.statusCode
+                let statusText = status.map { "HTTP \($0), " } ?? ""
+                let currentModel = self?.model ?? "unknown"
+                let detail = "Receive error (\(statusText)model=\(currentModel)): \(error.localizedDescription)"
+                print("❌ [Omni] \(detail)")
+                self?.onError?(detail)
             }
         }
     }
@@ -573,5 +580,22 @@ extension OmniRealtimeService: URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         let reasonString = reason.flatMap { String(data: $0, encoding: .utf8) } ?? "unknown"
         print("🔌 [Omni] WebSocket 已断开, closeCode: \(closeCode.rawValue), reason: \(reasonString)")
+        if closeCode != .goingAway && closeCode != .normalClosure {
+            DispatchQueue.main.async {
+                self.onError?("WebSocket closed (code=\(closeCode.rawValue), model=\(self.model)): \(reasonString)")
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error = error {
+            let status = (task.response as? HTTPURLResponse)?.statusCode
+            let statusText = status.map { "HTTP \($0)" } ?? "no HTTP status"
+            let detail = "连接失败 (\(statusText), model=\(self.model)): \(error.localizedDescription)"
+            print("❌ [Omni] \(detail)")
+            DispatchQueue.main.async {
+                self.onError?(detail)
+            }
+        }
     }
 }

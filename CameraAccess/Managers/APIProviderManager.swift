@@ -92,7 +92,7 @@ enum LiveAIProvider: String, CaseIterable, Codable {
 
     var defaultModel: String {
         switch self {
-        case .alibaba: return "qwen3-omni-flash-realtime"
+        case .alibaba: return "qwen3-omni-flash-realtime-2025-09-15"
         case .google: return "gemini-2.0-flash-exp"
         }
     }
@@ -252,7 +252,12 @@ class APIProviderManager: ObservableObject {
         self.liveAIProvider = liveProvider
 
         let savedLiveAIModel = UserDefaults.standard.string(forKey: liveAIModelKey)
-        self.liveAIModel = savedLiveAIModel ?? liveProvider.defaultModel
+        if liveProvider == .alibaba && (savedLiveAIModel == nil || savedLiveAIModel == "qwen3-omni-flash-realtime") {
+            self.liveAIModel = liveProvider.defaultModel
+            UserDefaults.standard.set(liveProvider.defaultModel, forKey: liveAIModelKey)
+        } else {
+            self.liveAIModel = savedLiveAIModel ?? liveProvider.defaultModel
+        }
     }
 
     // MARK: - Live AI Configuration
@@ -405,5 +410,13 @@ extension APIProviderManager {
 
     nonisolated static var staticLiveAIWebsocketURL: String {
         return staticLiveAIProvider.websocketURL(endpoint: staticAlibabaEndpoint)
+    }
+
+    nonisolated static var staticLiveAIModel: String {
+        let saved = UserDefaults.standard.string(forKey: "liveai_model")
+        if staticLiveAIProvider == .alibaba && (saved == nil || saved == "qwen3-omni-flash-realtime") {
+            return staticLiveAIProvider.defaultModel
+        }
+        return saved ?? staticLiveAIProvider.defaultModel
     }
 }

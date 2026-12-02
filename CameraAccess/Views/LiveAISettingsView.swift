@@ -7,11 +7,47 @@ import SwiftUI
 
 struct LiveAISettingsView: View {
     @ObservedObject var modeManager = LiveAIModeManager.shared
+    @ObservedObject var providerManager = APIProviderManager.shared
     @Environment(\.dismiss) private var dismiss
+
+    private let alibabaRealtimeModels: [(id: String, title: String, desc: String)] = [
+        ("qwen3-omni-flash-realtime-2025-09-15", "qwen3-omni-flash-realtime-2025-09-15", "推荐：百炼经典实时多模态快照，兼容性最稳"),
+        ("qwen3.8-omni-flash-realtime", "qwen3.8-omni-flash-realtime", "最新：Qwen 3.8 实时多模态模型"),
+        ("qwen3-omni-flash-realtime", "qwen3-omni-flash-realtime", "旧版通用别名")
+    ]
 
     var body: some View {
         NavigationView {
             List {
+                // 阿里云实时对话模型选择
+                if providerManager.liveAIProvider == .alibaba {
+                    Section {
+                        ForEach(alibabaRealtimeModels, id: \.id) { item in
+                            Button {
+                                providerManager.liveAIModel = item.id
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.title)
+                                            .font(.system(.subheadline, design: .monospaced))
+                                            .foregroundColor(.primary)
+                                        Text(item.desc)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    if providerManager.liveAIModel == item.id {
+                                        Image(systemName: "checkmark")
+                                            .foregroundColor(.blue)
+                                    }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("阿里云实时对话模型")
+                    }
+                }
+
                 // 对话模式选择
                 Section {
                     ForEach(LiveAIMode.allCases) { mode in

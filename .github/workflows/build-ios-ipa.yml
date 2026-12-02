@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       meta_app_id:
-        description: "MetaAppID（开发者模式默认填 0 即可；如已在 Meta 后台创建项目可填真实 ID）"
+        description: "MetaAppID（DAT SDK 0.5.0 开发者模式请留空；如已在 Meta 后台创建项目再填真实 ID）"
         required: false
-        default: "0"
+        default: ""
         type: string
       client_token:
         description: "ClientToken（开发者模式留空即可；建议正式值改用 GitHub Secret: CLIENT_TOKEN）"
@@ -79,7 +79,7 @@ jobs:
           INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
           BUILD_CONFIG: ${{ inputs.configuration }}
         run: |
-          META_APP_ID="${INPUT_META_APP_ID:-0}"
+          META_APP_ID="${INPUT_META_APP_ID}"
           CLIENT_TOKEN="${SECRET_CLIENT_TOKEN:-$INPUT_CLIENT_TOKEN}"
           TEAM_ID="${SECRET_TEAM_ID:-$INPUT_TEAM_ID}"
           BUNDLE_ID="${INPUT_BUNDLE_ID:-com.smartview.glassai.app}"
@@ -124,7 +124,7 @@ jobs:
           cp -R "${APP_PATH}" "${PWD}/build/ipa/Payload/CameraAccess.app"
 
           export PLIST="${PWD}/build/ipa/Payload/CameraAccess.app/Info.plist"
-          export META_APP_ID="${INPUT_META_APP_ID:-0}"
+          export META_APP_ID="${INPUT_META_APP_ID}"
           export CLIENT_TOKEN="${SECRET_CLIENT_TOKEN:-$INPUT_CLIENT_TOKEN}"
           export TEAM_ID="${SECRET_TEAM_ID:-$INPUT_TEAM_ID}"
 
@@ -135,7 +135,7 @@ jobs:
           with open(plist_path, "rb") as f:
               data = plistlib.load(f)
           mwdat = data.setdefault("MWDAT", {})
-          mwdat["MetaAppID"] = os.environ.get("META_APP_ID", "0")
+          mwdat["MetaAppID"] = os.environ.get("META_APP_ID", "")
           mwdat["ClientToken"] = os.environ.get("CLIENT_TOKEN", "")
           mwdat["TeamID"] = os.environ.get("TEAM_ID", "")
           with open(plist_path, "wb") as f:
